@@ -21,8 +21,8 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
-      # Trusted publishing needs npm 11.5.1 or later. Pinned instead of @latest: npm 12 ignores
-      # npm-shrinkwrap.json in `npm ci`, which this fork ships instead of package-lock.json.
+      # Trusted publishing needs npm 11.5.1 or later. Pinned instead of @latest so that the
+      # release toolchain does not change between releases.
       - name: Update npm
         run: npm install -g npm@11.19.1
       - run: npm ci
