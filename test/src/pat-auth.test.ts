@@ -49,6 +49,40 @@ describe("PAT authentication", () => {
       expect(result).toBe(b64Pat);
     });
 
+    it("should convert a plain PAT to base64(':<pat>')", async () => {
+      const plainPat = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst";
+      process.env["PERSONAL_ACCESS_TOKEN"] = plainPat;
+
+      const authenticator = createAuthenticator("pat");
+      const result = await authenticator();
+
+      expect(result).toBe(Buffer.from(`:${plainPat}`).toString("base64"));
+    });
+
+    it("should keep base64(':<pat>') with an empty user as-is", async () => {
+      const b64Pat = Buffer.from(":myrawpat").toString("base64");
+      process.env["PERSONAL_ACCESS_TOKEN"] = b64Pat;
+
+      const authenticator = createAuthenticator("pat");
+
+      expect(await authenticator()).toBe(b64Pat);
+    });
+
+    it("should trim whitespace around either form", async () => {
+      const b64Pat = Buffer.from("user@example.com:myrawpat").toString("base64");
+      process.env["PERSONAL_ACCESS_TOKEN"] = `  ${b64Pat}\n`;
+      expect(await createAuthenticator("pat")()).toBe(b64Pat);
+
+      process.env["PERSONAL_ACCESS_TOKEN"] = " plainpat\n";
+      expect(await createAuthenticator("pat")()).toBe(Buffer.from(":plainpat").toString("base64"));
+    });
+
+    it("should treat a whitespace-only value as not set", async () => {
+      process.env["PERSONAL_ACCESS_TOKEN"] = "   ";
+
+      await expect(createAuthenticator("pat")()).rejects.toThrow("Environment variable 'PERSONAL_ACCESS_TOKEN' is not set or empty");
+    });
+
     it("should throw if PERSONAL_ACCESS_TOKEN is not set", async () => {
       delete process.env["PERSONAL_ACCESS_TOKEN"];
 
