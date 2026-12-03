@@ -49,24 +49,24 @@ Then rebase `main` onto `upstream` as described in [rebasing-on-prem-fork-onto-u
 
 Workflow `.github/workflows/release.yml` publishes on a pushed tag `v*` with npm trusted publishing (OIDC) and provenance. No npm token is stored in the repository.
 
-1. Set the version without a git tag: `npm version <x.y.z> --no-git-tag-version`. This updates `package.json` and `npm-shrinkwrap.json` together. Set the same version by hand in `server.json` (`npm version` does not touch it; it is not part of the tarball and not published, but keep it in sync).
+1. Set the version without a git tag: `npm version <x.y.z> --no-git-tag-version`. This updates `package.json` and `package-lock.json` together. Set the same version by hand in `server.json` (`npm version` does not touch it; it is not part of the tarball and not published, but keep it in sync).
 2. `npm run build` regenerates `src/version.ts` and `dist/`. `dist/` is committed (direct GitHub installs and the CI version check need it).
-3. Run `npm run validate-tools`, `npm test` and `npm run format-check`; `npm pack --dry-run` must list `dist/`, `npm-shrinkwrap.json`, `LICENSE.md`, `README.md` and `package.json`.
+3. Run `npm run validate-tools`, `npm test` and `npm run format-check`; `npm pack --dry-run` must list `dist/`, `LICENSE.md`, `README.md` and `package.json` and must **not** list `npm-shrinkwrap.json`.
 4. Commit and push `main`.
 5. Push **one** tag: `git tag -a v<x.y.z> -m v<x.y.z> && git push github refs/tags/v<x.y.z>`. The tag must equal the version in `package.json`. Never push tags in bulk and never move or delete a pushed tag; a failed run is fixed forward with the next patch version.
 6. Check the run of "Publish Package", then `npm view @mm6502/azure-devops-mcp version` and the provenance on the package page. Note the upstream base commit in the release notes.
 
 Things that bit us once:
 
-- `release.yml` pins `npm@11.19.1`. npm 12 refuses `npm ci` when only `npm-shrinkwrap.json` exists, so `npm@latest` makes the release fail before the build.
+- `release.yml` pins `npm@11.19.1` so the release toolchain does not change between releases. Trusted publishing needs npm 11.5.1 or later.
 - Trusted publisher is configured on npmjs.com (user `mm6502`, repository `azure-devops-mcp`, workflow `release.yml`, direct `npm publish` allowed). A new configuration must complete a first release within 2 days.
 - A tag ruleset (`protect-release-tags`) restricts creating, changing and deleting `v*` tags to the repository admin. Package publishing access is set to "Require two-factor authentication and disallow bypass 2fa tokens".
 - The workflows "Nightly Pre-release" and "Update Package Version" are inherited from upstream and are **disabled** on GitHub (they would publish nightly versions and bump versions). After every rebase or mirror update check `gh workflow list --all` and review any new workflow with a `schedule` or publish trigger before pushing to `main`.
 - `.github/dependabot.yml` ignores `win-sso`. Version 1.4.0 moved its native prebuild, which together with `ELECTRON_RUN_AS_NODE` broke startup for fresh installs. The version is pinned to `1.3.3` in `package.json`.
 
-## Dependencies: `npm-shrinkwrap.json` instead of `package-lock.json`
+## Dependencies: `package-lock.json`, no published lockfile
 
-npm ignores `package-lock.json` for git installs and for dependents of a published package. `npm-shrinkwrap.json` is honored, so it replaces the lock file (`npm install --package-lock-only && npm shrinkwrap`) and is listed in `files` of `package.json`. After a rebase regenerate it instead of resolving conflicts by hand. `.github/workflows/build.yml` checks it for drift.
+The package does not publish a lockfile. `package-lock.json` is committed for reproducible CI builds (`npm ci`, drift check in `build.yml`) and is ignored by npm for dependents, so users always resolve the newest versions allowed by the ranges in `package.json`. The fork used to publish `npm-shrinkwrap.json` (1.0.0 to 1.0.2). It was dropped because it froze vulnerable transitive versions for every user and Socket.dev raised a high `shrinkwrap` alert for it. The only pin the fork needs, `win-sso`, is an exact optional dependency (`"win-sso": "1.3.3"`), which holds without a shrinkwrap. Do not add `overrides` for transitive dependencies: they apply only to this repository, not to users of the package.
 
 ## Installing
 

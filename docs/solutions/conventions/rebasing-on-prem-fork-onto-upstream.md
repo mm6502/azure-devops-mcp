@@ -7,7 +7,7 @@ component: development_workflow
 severity: high
 applies_when:
   - "Rebasing or syncing the on-prem fork (`main`) onto microsoft/azure-devops-mcp (`upstream`)"
-  - "Resolving conflicts in src/utils.ts, npm-shrinkwrap.json, or tests after an upstream pull"
+  - "Resolving conflicts in src/utils.ts, package-lock.json, or tests after an upstream pull"
   - "Upstream bumped API versions, changed auth internals, or updated hardcoded test expectations"
   - "Upstream landed a tool-consolidation PR that restructured a module a fork fix lives in"
 symptoms:
@@ -117,7 +117,7 @@ After adding it, run **TypeScript: Restart TS Server** — stale language-server
 
 ### Rule 5 — Lock file conflicts: take the newer tree, then regenerate
 
-The fork ships `npm-shrinkwrap.json` instead of `package-lock.json`, so a rebase can conflict on either file (upstream still has `package-lock.json`). Don't hand-merge — regeneration makes the `--ours`/`--theirs` choice almost irrelevant, so just pick either committed side and re-derive:
+A rebase can conflict on `package-lock.json`. Don't hand-merge — regeneration makes the `--ours`/`--theirs` choice almost irrelevant, so just pick either committed side and re-derive:
 
 ```bash
 # NOTE: during `git rebase upstream`, the sides are SWAPPED vs a merge:
@@ -129,12 +129,7 @@ npm install                               # regenerate a coherent lockfile (auth
 
 The `npm install` regeneration is what actually matters; the checkout just gives it a clean starting point.
 
-The fork publishes `npm-shrinkwrap.json` (see [fork-management](../best-practices/fork-management-github-install-2026-06-10.md)) so that installs of the package honor pinned versions. After the lockfile is regenerated, convert it back and keep `win-sso` pinned to an exact version in `package.json`. `package.json` must still list `npm-shrinkwrap.json` in `files`, and `build.yml` must still check `npm-shrinkwrap.json` instead of `package-lock.json`:
-
-```bash
-npm install --package-lock-only
-npm shrinkwrap                            # renames package-lock.json -> npm-shrinkwrap.json
-```
+The fork does not publish a lockfile (see [fork-management](../best-practices/fork-management-github-install-2026-06-10.md)). After regenerating, check that win-sso is still pinned to an exact version in package.json and that `npm-shrinkwrap.json` is not back in iles.
 
 ### Rule 6 — Verify without hanging the terminal
 
@@ -187,7 +182,7 @@ Separating rebase-caused failures (Rules 1–2) from pre-existing drift (Rule 3)
 ## When to Apply
 
 - Every time `main` is rebased onto or merged with the refreshed `upstream` mirror.
-- Whenever a conflict lands in `src/utils.ts`, a `*.test.ts` URL assertion, `src/sspi-handler.ts`, or `npm-shrinkwrap.json` / `package-lock.json`.
+- Whenever a conflict lands in `src/utils.ts`, a `*.test.ts` URL assertion, `src/sspi-handler.ts`, or `package-lock.json`.
 - When post-rebase tests go red or the editor flags `jest` namespace errors.
 
 ## Examples
@@ -215,7 +210,7 @@ Conflict-resolution cheat sheet:
 | `test/**/*.test.ts` (version in URL asserts) | **7.1 to match code**                 | Tests assert URL construction, not a live server                                              |
 | `src/sspi-handler.ts`                        | **ours**                              | On-prem SSPI/Negotiate handshake is fork-specific                                             |
 | `test/tsconfig.json`                         | **ours (keep it)**                    | Editor-only `@types/jest` association; not in build                                           |
-| `npm-shrinkwrap.json` / `package-lock.json`  | **newer tree, then `npm install`**    | Hand-merging lockfiles corrupts them; convert back to a shrinkwrap (Rule 5)                   |
+| `package-lock.json`                          | **newer tree, then `npm install`**    | Hand-merging lockfiles corrupts them; regenerate (Rule 5)                                     |
 | `src/tools/*.ts` hit by a consolidation PR   | **theirs (structure) + re-port ours** | Consolidation renamed/merged the handler; port the fix's intent, then grep to verify (Rule 7) |
 | `server.json` (`remotes` / `packages`)       | **ours (drop cloud fields)**          | Cloud remote + npm package don't apply on-prem (Rule 8)                                       |
 | `README.md`                                  | **ours, always, whole file**          | Rewritten for the fork; upstream's is cloud-first (Rule 10)                                   |
