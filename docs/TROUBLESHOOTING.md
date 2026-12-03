@@ -76,7 +76,7 @@ Example
      It should point to: `https://registry.npmjs.org/`
 
 2. **Dependency Installation Errors**
-   If `npm install` fails, verify that you are using Node.js version 22.19 or higher. You can check your Node.js version with:
+   If `npm install` fails, verify that you are using Node.js 22.22.2, 24.15.0, 26.0.0 or higher. You can check your Node.js version with:
 
    ```pwsh
    node -v
