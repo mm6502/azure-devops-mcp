@@ -78,7 +78,7 @@ function configureWorkItemTools(server: McpServer, tokenProvider: () => Promise<
       ids: z.array(z.coerce.number().min(1)).optional().describe("Work item IDs. Required for: get_batch."),
       workItemId: z.coerce.number().min(1).optional().describe("Work item ID. Required for: list_comments, list_revisions."),
       fields: z.array(z.string()).optional().describe("Field names to include in the response. Used for: get, get_batch. For get, cannot be combined with expand."),
-      asOf: z.coerce.date().optional().describe("Retrieve the work item as of a specific date. Used for: get."),
+      asOf: z.string().meta({ format: "date-time" }).pipe(z.coerce.date()).optional().describe("Retrieve the work item as of a specific date. Used for: get."),
       expand: z
         .enum(getEnumKeys(WorkItemExpand) as [string, ...string[]])
         .optional()

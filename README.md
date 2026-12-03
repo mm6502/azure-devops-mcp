@@ -6,7 +6,7 @@ Package: [`@mm6502/azure-devops-mcp`](https://www.npmjs.com/package/@mm6502/azur
 
 ## Quick start
 
-Requirements: Node.js 22.15 or newer. SSPI needs Windows on a domain-joined machine and a server with Negotiate/NTLM enabled.
+Requirements: Node.js 22.19 or newer. SSPI needs Windows on a domain-joined machine and a server with Negotiate/NTLM enabled.
 
 Add the server to your MCP client configuration (for example `.mcp.json` or `.vscode/mcp.json`). Replace the URL with your collection URL:
 
