@@ -27,7 +27,7 @@ VS Code's own `mcp.json` uses the key `servers` instead of `mcpServers`; the res
 
 On Windows with an on-prem URL, SSPI is selected automatically and no credentials are needed. `NODE_OPTIONS=--use-system-ca` makes Node trust the Windows certificate store (internal CA).
 
-For a personal access token add `"--authentication", "pat"` to `args` and set `PERSONAL_ACCESS_TOKEN` in `env` to the plain PAT or to the base64 encoding of `<email>:<pat>` (the e-mail can be any string, only the token part is used). Do not commit tokens.
+For a personal access token add `"--authentication", "pat"` to `args` and set `PERSONAL_ACCESS_TOKEN` in `env` to the plain PAT or to the base64 encoding of `<user>:<pat>` (the user can be any string, also empty, as in `base64(":<pat>")`; only the token part is used). Do not commit tokens.
 
 ### Installing and updating
 

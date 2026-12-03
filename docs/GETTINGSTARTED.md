@@ -112,7 +112,7 @@ Authenticates using an Azure DevOps [Personal Access Token (PAT)](https://learn.
 
 #### PAT format
 
-`PERSONAL_ACCESS_TOKEN` accepts either form:`n`n- the plain PAT you copied from Azure DevOps, or`n- the base64 encoding of `<email>:<pat>`, where `<email>` is any string (the Azure DevOps API only uses the token portion).`n`nThe server detects the form automatically: a value that is valid base64 and decodes to printable `<user>:<pat>` is used as the Basic credential, anything else is treated as a plain PAT.
+`PERSONAL_ACCESS_TOKEN` accepts either form:`n`n- the plain PAT you copied from Azure DevOps, or`n- the base64 encoding of `<user>:<pat>`, where `<user>`is any string, including an empty one (Azure DevOps Services and Azure DevOps Server only use the token and ignore the user name), so`base64(":<pat>")` is valid.`n`nThe server detects the form automatically: a value that is valid base64 and decodes to printable `<user>:<pat>` is used as the Basic credential, anything else is treated as a plain PAT.
 
 #### `.vscode/mcp.json` configuration
 
