@@ -108,11 +108,11 @@ Reads a raw bearer token from the `ADO_MCP_AUTH_TOKEN` environment variable. Use
 
 ### 🔑 Personal Access Token (`pat`)
 
-Authenticates using an Azure DevOps [Personal Access Token (PAT)](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate). The token must be stored in the `PERSONAL_ACCESS_TOKEN` environment variable as a **base64-encoded** string.
+Authenticates using an Azure DevOps [Personal Access Token (PAT)](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate). The token must be stored in the `PERSONAL_ACCESS_TOKEN` environment variable, either as the plain PAT or as a **base64-encoded** `<email>:<pat>` string.
 
 #### PAT format
 
-The value stored in `PERSONAL_ACCESS_TOKEN` must be the base64 encoding of `<email>:<pat>`, where `<email>` is any non-empty string (the Azure DevOps API only uses the token portion) and `<pat>` is the raw PAT you copied from Azure DevOps.
+`PERSONAL_ACCESS_TOKEN` accepts either form:`n`n- the plain PAT you copied from Azure DevOps, or`n- the base64 encoding of `<email>:<pat>`, where `<email>` is any string (the Azure DevOps API only uses the token portion).`n`nThe server detects the form automatically: a value that is valid base64 and decodes to printable `<user>:<pat>` is used as the Basic credential, anything else is treated as a plain PAT.
 
 #### `.vscode/mcp.json` configuration
 
@@ -131,7 +131,7 @@ The value stored in `PERSONAL_ACCESS_TOKEN` must be the base64 encoding of `<ema
       "command": "npx",
       "args": ["-y", "@azure-devops/mcp", "${input:ado_org}", "--authentication", "pat"],
       "env": {
-        "PERSONAL_ACCESS_TOKEN": "<base64encoded email:pat>"
+        "PERSONAL_ACCESS_TOKEN": "<plain pat or base64encoded email:pat>"
       }
     }
   }

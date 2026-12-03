@@ -5,6 +5,22 @@ import { PublicClientApplication } from "@azure/msal-node";
 import open from "open";
 import { logger } from "./logger.js";
 const scopes = ["499b84ac-1321-427f-aa17-267ca6975798/.default"];
+/**
+ * Normalizes PERSONAL_ACCESS_TOKEN to the Basic credential base64("{user}:{pat}").
+ * Accepts that form as-is, or a plain PAT, which becomes base64(":{pat}"). A value counts as the
+ * Basic credential only when it is canonical base64 that decodes to printable "{user}:{pat}";
+ * a plain PAT does not decode to that.
+ */
+function toBasicCredential(value) {
+    const trimmed = value.trim();
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed) && trimmed.length % 4 === 0) {
+        const decoded = Buffer.from(trimmed, "base64");
+        if (decoded.toString("base64") === trimmed && /^[\x20-\x7e]*:[\x21-\x7e]+$/.test(decoded.toString("utf8"))) {
+            return trimmed;
+        }
+    }
+    return Buffer.from(`:${trimmed}`, "utf8").toString("base64");
+}
 class OAuthAuthenticator {
     static clientId = "0d50963b-7bb9-4fe7-94c7-a99af00b5136";
     static defaultAuthority = "https://login.microsoftonline.com/common";
@@ -75,14 +91,14 @@ function createAuthenticator(type, tenantId) {
             logger.debug(`Authenticator: Using PAT authentication (PERSONAL_ACCESS_TOKEN)`);
             return async () => {
                 logger.debug(`${type}: Reading token from PERSONAL_ACCESS_TOKEN environment variable`);
-                const b64Pat = process.env["PERSONAL_ACCESS_TOKEN"];
-                if (!b64Pat) {
+                const rawValue = process.env["PERSONAL_ACCESS_TOKEN"];
+                if (!rawValue?.trim()) {
                     logger.error(`${type}: PERSONAL_ACCESS_TOKEN environment variable is not set or empty`);
-                    throw new Error("Environment variable 'PERSONAL_ACCESS_TOKEN' is not set or empty. Please set it with a valid base64-encoded Azure DevOps Personal Access Token.");
+                    throw new Error("Environment variable 'PERSONAL_ACCESS_TOKEN' is not set or empty. Please set it with an Azure DevOps Personal Access Token, plain or base64-encoded as '<email>:<pat>'.");
                 }
-                // Return base64 value as-is — caller uses it directly as the Basic auth credential
+                // Caller uses the returned base64("{user}:{pat}") directly as the Basic auth credential
                 logger.debug(`${type}: Successfully retrieved PAT from environment variable`);
-                return b64Pat;
+                return toBasicCredential(rawValue);
             };
         case "envvar":
             logger.debug(`Authenticator: Using environment variable authentication (ADO_MCP_AUTH_TOKEN)`);
