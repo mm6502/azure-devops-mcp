@@ -29,6 +29,15 @@ describe("env-file", () => {
       expect(findEnvFileArg(["org", "--env-file=b.env"])).toBe("b.env");
       expect(findEnvFileArg(["org"])).toBeUndefined();
     });
+
+    it("accepts the camelCase spelling --envFile", () => {
+      expect(findEnvFileArg(["org", "--envFile", "c.env"])).toBe("c.env");
+      expect(findEnvFileArg(["org", "--envFile=d.env"])).toBe("d.env");
+    });
+
+    it("ignores tokens after '--'", () => {
+      expect(findEnvFileArg(["org", "--", "--env-file", "missing.env"])).toBeUndefined();
+    });
   });
 
   describe("loadEnvFile", () => {

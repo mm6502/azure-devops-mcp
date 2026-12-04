@@ -2,18 +2,23 @@
 // Licensed under the MIT License.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-/** Returns the value of --env-file from raw arguments (`--env-file x` or `--env-file=x`), if present. */
+/**
+ * Returns the value of `--env-file` (also `--envFile`, `--env-file=x`) from raw arguments.
+ * Like yargs, stops at `--`; the last occurrence wins.
+ */
 export function findEnvFileArg(args) {
+    let value;
     for (let i = 0; i < args.length; i++) {
         const arg = args[i];
-        if (arg === "--env-file") {
-            return args[i + 1];
+        if (arg === "--") {
+            break;
         }
-        if (arg.startsWith("--env-file=")) {
-            return arg.slice("--env-file=".length);
+        const match = /^--(?:env-file|envFile)(?:=(.*))?$/.exec(arg);
+        if (match) {
+            value = match[1] ?? args[i + 1];
         }
     }
-    return undefined;
+    return value ? value : undefined;
 }
 /**
  * Loads --env-file, otherwise ./.env if present. Variables already set in the environment are not overridden.
