@@ -68,6 +68,15 @@ describe("PAT authentication", () => {
       expect(await authenticator()).toBe(b64Pat);
     });
 
+    it("should accept base64 of a bare PAT (no user part) as base64(':<pat>')", async () => {
+      const rawPat = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst";
+      process.env["PERSONAL_ACCESS_TOKEN"] = Buffer.from(rawPat).toString("base64");
+
+      const authenticator = createAuthenticator("pat");
+
+      expect(await authenticator()).toBe(Buffer.from(`:${rawPat}`).toString("base64"));
+    });
+
     it("should trim whitespace around either form", async () => {
       const b64Pat = Buffer.from("user@example.com:myrawpat").toString("base64");
       process.env["PERSONAL_ACCESS_TOKEN"] = `  ${b64Pat}\n`;
