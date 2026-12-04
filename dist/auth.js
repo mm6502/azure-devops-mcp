@@ -9,14 +9,21 @@ const scopes = ["499b84ac-1321-427f-aa17-267ca6975798/.default"];
  * Normalizes PERSONAL_ACCESS_TOKEN to the Basic credential base64("{user}:{pat}").
  * Accepts that form as-is, or a plain PAT, which becomes base64(":{pat}"). A value counts as the
  * Basic credential only when it is canonical base64 that decodes to printable "{user}:{pat}";
- * a plain PAT does not decode to that.
+ * a plain PAT does not decode to that. Base64 of a bare PAT (printable, no colon) is also accepted
+ * and re-encoded as base64(":{pat}"); a real PAT (random characters) never decodes to printable text.
  */
 function toBasicCredential(value) {
     const trimmed = value.trim();
     if (/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed) && trimmed.length % 4 === 0) {
         const decoded = Buffer.from(trimmed, "base64");
-        if (decoded.toString("base64") === trimmed && /^[\x20-\x7e]*:[\x21-\x7e]+$/.test(decoded.toString("utf8"))) {
-            return trimmed;
+        if (decoded.toString("base64") === trimmed) {
+            const text = decoded.toString("utf8");
+            if (/^[\x20-\x7e]*:[\x21-\x7e]+$/.test(text)) {
+                return trimmed;
+            }
+            if (/^[\x21-\x7e]+$/.test(text) && !text.includes(":")) {
+                return Buffer.from(`:${text}`, "utf8").toString("base64");
+            }
         }
     }
     return Buffer.from(`:${trimmed}`, "utf8").toString("base64");
