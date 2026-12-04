@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { envFileResult } from "./env-file.js"; // must stay first: loads .env before any module reads LOG_LEVEL
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getBearerHandler, getPersonalAccessTokenHandler, WebApi } from "azure-devops-node-api";
@@ -77,19 +76,14 @@ const argv = yargs(hideBin(process.argv))
     "  - --tenant is only relevant for the cloud 'interactive' and 'azcli' authentication.")
     .help()
     .parseSync();
-// Load .env (explicit --env-file, otherwise ./.env if present); existing environment variables win
-const explicitEnvFile = argv.envFile;
-const envFilePath = explicitEnvFile ?? ".env";
-if (explicitEnvFile || existsSync(envFilePath)) {
-    try {
-        process.loadEnvFile(envFilePath);
-        logger.info(`Loaded environment variables from '${resolve(envFilePath)}'`);
-    }
-    catch (error) {
-        logger.error(`Failed to load env file '${envFilePath}': ${error.message}`);
-        if (explicitEnvFile) {
-            process.exit(1);
-        }
+// Report the outcome of the .env loading done in ./env-file.js (it runs before the logger is created)
+if (envFileResult.loadedPath) {
+    logger.info(`Loaded environment variables from '${envFileResult.loadedPath}'`);
+}
+else if (envFileResult.error) {
+    logger.error(envFileResult.error);
+    if (envFileResult.explicit) {
+        process.exit(1);
     }
 }
 export const orgName = argv.organization;
