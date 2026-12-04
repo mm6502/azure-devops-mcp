@@ -3,6 +3,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getBearerHandler, getPersonalAccessTokenHandler, WebApi } from "azure-devops-node-api";
@@ -34,7 +36,7 @@ const argv = yargs(hideBin(process.argv))
   .version(packageVersion)
   .command("$0 <organization> [options]", "Azure DevOps MCP Server", (yargs) => {
     yargs.positional("organization", {
-      describe: "Azure DevOps organization name",
+      describe: "Azure DevOps organization name (cloud), or full collection URL for on-premises Azure DevOps Server / TFS, e.g. https://server/tfs/Collection",
       type: "string",
       demandOption: true,
     });
@@ -48,14 +50,19 @@ const argv = yargs(hideBin(process.argv))
   })
   .option("authentication", {
     alias: "a",
-    describe: "Type of authentication to use",
+    describe:
+      "Type of authentication to use. On-premises: 'sspi' (Windows single sign-on, the default for on-prem URLs on Windows) or 'pat' (PERSONAL_ACCESS_TOKEN). Cloud: 'interactive', 'azcli', 'pat', 'envvar'. Values are case-sensitive.",
     type: "string",
     choices: ["interactive", "azcli", "env", "envvar", "pat", "sspi"],
     default: defaultAuthenticationType,
   })
   .option("tenant", {
     alias: "t",
-    describe: "Azure tenant ID (optional, applied when using 'interactive' and 'azcli' type of authentication)",
+    describe: "Azure tenant ID (cloud; optional, applied when using 'interactive' and 'azcli' type of authentication)",
+    type: "string",
+  })
+  .option("env-file", {
+    describe: "Path to a .env file to load (variables already set in the environment are not overridden). Defaults to '.env' in the current directory if it exists.",
     type: "string",
   })
   .option("allow-untrusted-cert", {
@@ -68,8 +75,32 @@ const argv = yargs(hideBin(process.argv))
     type: "boolean",
     default: false,
   })
+  .example("$0 contoso", "Cloud: Azure DevOps Services organization 'contoso'")
+  .example("$0 https://server/tfs/Collection", "On-prem: Windows single sign-on (SSPI) is selected automatically on Windows")
+  .example("$0 https://server/tfs/Collection --authentication pat", "On-prem: PAT from PERSONAL_ACCESS_TOKEN (environment or .env file)")
+  .epilogue(
+    "On-premises notes:\n" +
+      "  - Pass the full collection URL as <organization>; any URL other than dev.azure.com / *.visualstudio.com is treated as on-prem.\n" +
+      "  - http:// URLs additionally need --allow-http. For an internal CA set NODE_OPTIONS=--use-system-ca (or, as last resort, --allow-untrusted-cert).\n" +
+      "  - --tenant is only relevant for the cloud 'interactive' and 'azcli' authentication."
+  )
   .help()
   .parseSync();
+
+// Load .env (explicit --env-file, otherwise ./.env if present); existing environment variables win
+const explicitEnvFile = argv.envFile as string | undefined;
+const envFilePath = explicitEnvFile ?? ".env";
+if (explicitEnvFile || existsSync(envFilePath)) {
+  try {
+    process.loadEnvFile(envFilePath);
+    logger.info(`Loaded environment variables from '${resolve(envFilePath)}'`);
+  } catch (error) {
+    logger.error(`Failed to load env file '${envFilePath}': ${(error as Error).message}`);
+    if (explicitEnvFile) {
+      process.exit(1);
+    }
+  }
+}
 
 export const orgName = argv.organization as string;
 

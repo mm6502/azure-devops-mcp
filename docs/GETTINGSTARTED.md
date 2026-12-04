@@ -112,7 +112,31 @@ Authenticates using an Azure DevOps [Personal Access Token (PAT)](https://learn.
 
 #### PAT format
 
-`PERSONAL_ACCESS_TOKEN` accepts either form:`n`n- the plain PAT you copied from Azure DevOps, or`n- the base64 encoding of `<user>:<pat>`, where `<user>`is any string, including an empty one (Azure DevOps Services and Azure DevOps Server only use the token and ignore the user name), so`base64(":<pat>")` is valid.`n`nThe server detects the form automatically: a value that is valid base64 and decodes to printable `<user>:<pat>` is used as the Basic credential, anything else is treated as a plain PAT.
+`PERSONAL_ACCESS_TOKEN` accepts either form:
+
+- the plain PAT you copied from Azure DevOps, or
+- the base64 encoding of `<user>:<pat>`, where `<user>` is any string, including an empty one (Azure DevOps Services and Azure DevOps Server only use the token and ignore the user name), so `base64(":<pat>")` is valid.
+
+The server detects the form automatically: a value that is valid base64 and decodes to printable `<user>:<pat>` is used as the Basic credential, anything else is treated as a plain PAT.
+
+#### Providing the token
+
+The server needs `PERSONAL_ACCESS_TOKEN` in its own process environment. Options, in order of precedence:
+
+1. **Set by the MCP client** – the `env` block of the server entry (see below). `"PERSONAL_ACCESS_TOKEN": "${PERSONAL_ACCESS_TOKEN}"` is expanded by Copilot CLI from the environment of the process that launched the client (verified with Copilot CLI); it does not read `.env` files.
+2. **A `.env` file** – the server loads `.env` from its working directory (for MCP clients that is normally the project folder), or the file given with `--env-file <path>` (for example `--env-file .env.tfs`). Only one file is loaded; no wildcard matching. Variables already present in the environment are never overwritten. Example `.env`:
+
+   ```text
+   PERSONAL_ACCESS_TOKEN=<plain pat or base64encoded email:pat>
+   ```
+
+   Add `.env` to `.gitignore`.
+
+> **Note:** the `envFile` property of VS Code's `mcp.json` is handled by VS Code only. Copilot CLI ignores `envFile` in `.mcp.json` (verified), so do not rely on it there; use the server's own `.env` loading instead.
+
+#### Command-line help
+
+Run `npx -y @mm6502/azure-devops-mcp@latest --help` (or start the server without arguments) to print all options, including `--authentication`, `--domains` and `--env-file`. Option values such as `pat` are case-sensitive.
 
 #### `.vscode/mcp.json` configuration
 
