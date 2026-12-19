@@ -242,15 +242,22 @@ describe("createSspiFetch", () => {
   });
 
   it("should deliver binary response bodies byte-for-byte when the server does not challenge", async () => {
+    const authorizationHeaders: (string | undefined)[] = [];
     await withServer(
-      (_req, res) => res.writeHead(200, { "Content-Type": "image/png" }).end(binary),
+      (req, res) => {
+        authorizationHeaders.push(req.headers.authorization);
+        res.writeHead(200, { "Content-Type": "image/png" }).end(binary);
+      },
       async (sspiFetch, baseUrl) => {
         const response = await sspiFetch(`${baseUrl}/_apis/wit/attachments/1`);
 
         expect(Buffer.from(await response.arrayBuffer()).equals(binary)).toBe(true);
       },
-      undefined
+      ""
     );
+
+    // A single unauthenticated request means the handshake was never started
+    expect(authorizationHeaders).toEqual([undefined]);
   });
 
   it("should return UTF-8 text through response.text()", async () => {

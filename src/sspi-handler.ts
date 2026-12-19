@@ -258,7 +258,7 @@ function rawFetchRequest(
         for (const [k, v] of Object.entries(res.headers)) {
           if (v) responseHeaders[k] = Array.isArray(v) ? v.join(", ") : v;
         }
-        resolve({ statusCode: res.statusCode ?? 0, headers: responseHeaders, body: new Uint8Array(Buffer.concat(chunks)) });
+        resolve({ statusCode: res.statusCode ?? 0, headers: responseHeaders, body: Buffer.concat(chunks) });
       });
     });
     req.setTimeout(30_000, () => req.destroy(new Error("SSPI fetch request timed out after 30s")));
