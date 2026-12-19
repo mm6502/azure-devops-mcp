@@ -1,6 +1,7 @@
 ---
 title: Dual-path authentication for MCP servers (SDK handlers + global fetch interceptors)
 date: 2026-06-11
+last_updated: 2026-12-19
 category: architecture-patterns
 module: authentication
 problem_type: architecture_pattern
@@ -60,21 +61,28 @@ class SspiRequestHandler implements IRequestHandler {
     options.headers["Connection"] = "keep-alive"; // Required for NTLM multi-round
   }
   canHandleAuthentication(response): boolean {
-    return response.statusCode === 401 && /negotiate|ntlm/i.test(response.headers["www-authenticate"]);
+    return response.message.statusCode === 401 && /negotiate|ntlm/i.test(response.message.headers["www-authenticate"] ?? "");
   }
   async handleAuthentication(httpClient, requestInfo, objs): Promise<IHttpClientResponse> {
     const winSso = await import("win-sso"); // Dynamic import — optionalDependency
-    const sso = new winSso.WinSso("Negotiate", targetHost, peerCert, undefined);
+    const sso = new winSso.WinSso("Negotiate", targetHost, undefined, undefined);
+    // Fresh keep-alive agent per handshake (maxSockets: 1): NTLM binds auth to the TCP connection,
+    // so every round-trip must reuse the same socket. typed-rest-client's own requests cannot guarantee that.
+    const agent = new https.Agent({ keepAlive: true, maxSockets: 1 });
     try {
-      // Initial Negotiate token → send → multi-round-trip loop (max 5) → return
+      // Unauthenticated probe → Type1 token → multi-round-trip loop (max 5), all via raw http(s) on `agent`.
+      // Return typed-rest-client's HttpClientResponse over the raw body bytes (never a decoded string).
     } finally {
       try {
         sso.freeAuthContext();
       } catch {} // Always free SSPI context
+      agent.destroy();
     }
   }
 }
 ```
+
+The handler keeps the body as raw bytes; see [SSPI responses were decoded as UTF-8](../integration-issues/sspi-binary-downloads-corrupted-by-utf8-decoding.md) for why and for the size limits of this buffered approach.
 
 ### 3. Global Fetch Interceptor — handle raw-fetch tools transparently
 
@@ -93,35 +101,22 @@ globalThis.fetch = async (input, init) => {
 };
 ```
 
-**SSPI mode:**
+**SSPI mode:** the interceptor is `createSspiFetch(orgUrl, baseFetch)` in `src/sspi-handler.ts`; `index.ts` only installs it (`globalThis.fetch = createSspiFetch(orgUrl, globalThis.fetch)`). Like the SDK handler, it does **not** call `globalThis.fetch` for the handshake: it uses raw `http`/`https` requests on a per-request keep-alive agent (`maxSockets: 1`), because NTLM needs the whole handshake on one TCP socket and `fetch` gives no way to guarantee connection reuse. Shape:
 
 ```typescript
-globalThis.fetch = async (input, init) => {
-  if (!requestUrl.startsWith(orgOrigin)) return _originalFetch(input, init);
+// src/sspi-handler.ts
+export function createSspiFetch(orgUrl: string, baseFetch: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    if (!requestUrl.startsWith(orgOrigin)) return baseFetch(input, init); // URL-scoped
 
-  // Strip empty Bearer from probe (tokenProvider returns "" in SSPI mode)
-  const probeHeaders = new Headers(init?.headers);
-  probeHeaders.delete("Authorization");
-  let response = await _originalFetch(input, { ...init, headers: probeHeaders });
-  if (response.status !== 401) return response;
-
-  // Check for Negotiate/NTLM challenge
-  const wwwAuth = response.headers.get("www-authenticate");
-  if (!wwwAuth?.toLowerCase().includes("negotiate")) return response;
-
-  // Perform SSPI handshake
-  const winSso = await import("win-sso");
-  const sso = new winSso.WinSso("Negotiate", targetHost, undefined, undefined);
-  try {
-    headers.set("Authorization", sso.createAuthRequestHeader());
-    response = await _originalFetch(input, { ...init, headers });
-    // Multi-round-trip loop for NTLM (max 5 rounds)
-    while (response.status === 401 && rounds < 5) { ... }
-    return response;
-  } finally {
-    try { sso.freeAuthContext(); } catch {}
-  }
-};
+    // Authorization is dropped from the incoming headers (tokenProvider returns "" in SSPI mode),
+    // then probe → 401 + Negotiate/NTLM challenge? → Type1 token → multi-round-trip loop (max 5),
+    // all through rawFetchRequest(url, method, headers, body, agent).
+    // A non-Negotiate 401 is returned as-is. Free the SSPI context and destroy the agent in finally.
+    return new Response(response.body, { status: response.statusCode, headers: response.headers });
+    // response.body is a Uint8Array: raw bytes, so binary downloads survive.
+  };
+}
 ```
 
 ### 4. Search URL Derivation — eliminate circular dependencies
@@ -131,9 +126,13 @@ Tool modules must NOT import from the CLI entry point. Derive URLs from `connect
 ```typescript
 // src/tools/search.ts — no import from ../index.js
 function getSearchBaseUrl(serverUrl: string): string {
-  const parsed = new URL(serverUrl);
-  if (parsed.hostname === "dev.azure.com") {
-    return `https://almsearch.dev.azure.com${parsed.pathname}`;
+  try {
+    const parsed = new URL(serverUrl);
+    if (parsed.hostname === "dev.azure.com") {
+      return `https://almsearch.dev.azure.com${parsed.pathname.replace(/\/$/, "")}`;
+    }
+  } catch {
+    /* fall through */
   }
   return serverUrl; // On-prem: search extension co-located with server
 }
@@ -199,5 +198,6 @@ function getSearchBaseUrl(serverUrl: string): string {
 ## Related
 
 - [Fork management strategy](../best-practices/fork-management-github-install-2026-06-10.md) — the on-prem fork management that motivated this work
+- [SSPI responses were decoded as UTF-8, corrupting binary downloads](../integration-issues/sspi-binary-downloads-corrupted-by-utf8-decoding.md) — why SSPI response bodies must stay raw bytes, plus memory/size limits of the buffered handshake
 - `win-sso` package: Windows SSPI bindings for Node.js (Negotiate, NTLM, Kerberos)
 - Azure DevOps Search API uses a separate host (`almsearch.dev.azure.com`) for cloud mode
