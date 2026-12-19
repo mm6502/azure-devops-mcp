@@ -11,8 +11,11 @@ jest.mock("../../src/logger", () => ({
   },
 }));
 
+import http from "http";
+import type { AddressInfo } from "net";
+import { gzipSync } from "zlib";
 import * as winSso from "win-sso";
-import { SspiRequestHandler, createSspiHandler } from "../../src/sspi-handler";
+import { SspiRequestHandler, createSspiFetch, createSspiHandler } from "../../src/sspi-handler";
 
 // Mock win-sso module
 jest.mock("win-sso", () => ({
@@ -132,12 +135,166 @@ describe("SspiRequestHandler", () => {
       expect(rawSpy).toHaveBeenCalledTimes(3);
     });
 
+    // Runs the handshake against a real local HTTP server so the body goes through the real rawRequest.
+    async function handshakeWithLocalServer(respond: (req: http.IncomingMessage, res: http.ServerResponse) => void) {
+      const server = http.createServer(respond);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      try {
+        const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const requestInfo = { options: { method: "GET", headers: {} }, parsedUrl: { href: `${baseUrl}/_apis/wit/attachments/1` } };
+        return await new SspiRequestHandler(baseUrl).handleAuthentication({} as any, requestInfo as any, "");
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+
+    // Challenges the unauthenticated probe with Negotiate, then answers the authenticated request.
+    const challengeThen = (respond: (res: http.ServerResponse) => void) => (req: http.IncomingMessage, res: http.ServerResponse) => {
+      if (!req.headers.authorization) {
+        res.writeHead(401, { "WWW-Authenticate": "Negotiate" }).end();
+        return;
+      }
+      respond(res);
+    };
+
+    async function readMessage(message: http.IncomingMessage): Promise<Buffer> {
+      const chunks: Buffer[] = [];
+      for await (const chunk of message) chunks.push(Buffer.from(chunk));
+      return Buffer.concat(chunks);
+    }
+
+    // Bytes >= 0x80 (PNG signature, 0xFF, 0xFE) are not valid UTF-8 and must not be decoded as text.
+    const binary = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x80, 0x00]);
+    const text = JSON.stringify({ title: "Pracovná neschopnosť ľščťžýáíé" });
+
+    it("should deliver binary response bodies byte-for-byte after the handshake", async () => {
+      const result = await handshakeWithLocalServer(challengeThen((res) => res.writeHead(200, { "Content-Type": "image/png" }).end(binary)));
+
+      expect((await readMessage(result.message)).equals(binary)).toBe(true);
+    });
+
+    it("should deliver binary response bodies byte-for-byte when the server does not challenge", async () => {
+      const result = await handshakeWithLocalServer((_req, res) => res.writeHead(200, { "Content-Type": "image/png" }).end(binary));
+
+      expect((await readMessage(result.message)).equals(binary)).toBe(true);
+    });
+
+    it("should return UTF-8 text from readBody()", async () => {
+      const result = await handshakeWithLocalServer(challengeThen((res) => res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }).end(Buffer.from(text, "utf8"))));
+
+      await expect(result.readBody()).resolves.toBe(text);
+    });
+
+    it("should decompress gzip-encoded bodies in readBody()", async () => {
+      const result = await handshakeWithLocalServer(
+        challengeThen((res) => res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip" }).end(gzipSync(Buffer.from(text, "utf8"))))
+      );
+
+      await expect(result.readBody()).resolves.toBe(text);
+    });
     it("should throw when server rejects auth after max rounds", async () => {
       // Server keeps returning 401 with a Negotiate challenge on every round.
       jest.spyOn(SspiRequestHandler.prototype as any, "rawRequest").mockResolvedValue({ statusCode: 401, headers: { "www-authenticate": "Negotiate blob" }, body: "" });
 
       await expect(handler.handleAuthentication({} as any, mockRequestInfo as any, "")).rejects.toThrow("SSPI authentication failed after multiple rounds");
     });
+  });
+});
+
+describe("createSspiFetch", () => {
+  const binary = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x80, 0x00]);
+  const text = JSON.stringify({ title: "Pracovná neschopnosť ľščťžýáíé" });
+
+  // Starts a local server that challenges unauthenticated requests with `challenge` (if set) and
+  // hands authenticated ones to `respond`; resolves the interceptor's fetch and server base URL.
+  async function withServer(
+    respond: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+    run: (sspiFetch: typeof fetch, baseUrl: string, baseFetch: jest.Mock) => Promise<void>,
+    challenge: string | undefined = "Negotiate"
+  ) {
+    const server = http.createServer((req, res) => {
+      if (challenge && !req.headers.authorization) {
+        res.writeHead(401, { "WWW-Authenticate": challenge }).end("denied");
+        return;
+      }
+      respond(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const baseFetch = jest.fn();
+      await run(createSspiFetch(baseUrl, baseFetch as unknown as typeof fetch), baseUrl, baseFetch);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  it("should deliver binary response bodies byte-for-byte after the handshake", async () => {
+    await withServer(
+      (_req, res) => res.writeHead(200, { "Content-Type": "image/png" }).end(binary),
+      async (sspiFetch, baseUrl) => {
+        const response = await sspiFetch(`${baseUrl}/_apis/wit/attachments/1`);
+
+        expect(response.status).toBe(200);
+        expect(Buffer.from(await response.arrayBuffer()).equals(binary)).toBe(true);
+      }
+    );
+  });
+
+  it("should deliver binary response bodies byte-for-byte when the server does not challenge", async () => {
+    const authorizationHeaders: (string | undefined)[] = [];
+    await withServer(
+      (req, res) => {
+        authorizationHeaders.push(req.headers.authorization);
+        res.writeHead(200, { "Content-Type": "image/png" }).end(binary);
+      },
+      async (sspiFetch, baseUrl) => {
+        const response = await sspiFetch(`${baseUrl}/_apis/wit/attachments/1`);
+
+        expect(Buffer.from(await response.arrayBuffer()).equals(binary)).toBe(true);
+      },
+      ""
+    );
+
+    // A single unauthenticated request means the handshake was never started
+    expect(authorizationHeaders).toEqual([undefined]);
+  });
+
+  it("should return UTF-8 text through response.text()", async () => {
+    await withServer(
+      (_req, res) => res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }).end(Buffer.from(text, "utf8")),
+      async (sspiFetch, baseUrl) => {
+        const response = await sspiFetch(`${baseUrl}/_apis/connectionData`);
+
+        await expect(response.text()).resolves.toBe(text);
+      }
+    );
+  });
+
+  it("should return a non-Negotiate 401 as-is without running the handshake", async () => {
+    await withServer(
+      (_req, res) => res.writeHead(200).end("unreachable"),
+      async (sspiFetch, baseUrl) => {
+        const response = await sspiFetch(`${baseUrl}/_apis/connectionData`);
+
+        expect(response.status).toBe(401);
+        await expect(response.text()).resolves.toBe("denied");
+      },
+      'Basic realm="server"'
+    );
+  });
+
+  it("should delegate requests to other origins to the original fetch", async () => {
+    await withServer(
+      (_req, res) => res.writeHead(200).end(),
+      async (sspiFetch, _baseUrl, baseFetch) => {
+        const upstream = new Response("upstream");
+        baseFetch.mockResolvedValue(upstream);
+
+        await expect(sspiFetch("https://example.com/other")).resolves.toBe(upstream);
+        expect(baseFetch).toHaveBeenCalledWith("https://example.com/other", undefined);
+      }
+    );
   });
 });
 

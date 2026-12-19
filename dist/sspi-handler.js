@@ -3,6 +3,7 @@
 import http from "http";
 import https from "https";
 import net from "net";
+import { HttpClientResponse } from "typed-rest-client/HttpClient.js";
 import { logger } from "./logger.js";
 // Some MCP hosts (e.g. VS Code agent hosts) launch servers with ELECTRON_RUN_AS_NODE=1. node-gyp-build then
 // looks for an Electron prebuild of win-sso, finds none, and the native module silently fails to load.
@@ -85,7 +86,7 @@ export class SspiRequestHandler {
                     resolve({
                         statusCode: res.statusCode ?? 0,
                         headers: res.headers,
-                        body: Buffer.concat(chunks).toString("utf8"),
+                        body: Buffer.concat(chunks),
                     });
                 });
             });
@@ -97,6 +98,18 @@ export class SspiRequestHandler {
                 req.write(body);
             req.end();
         });
+    }
+    /**
+     * Converts a raw response back to the IHttpClientResponse format for typed-rest-client.
+     * The body stays raw bytes in `message`; text decoding (charset, gzip) is left to the lazy readBody().
+     */
+    toClientResponse(response) {
+        const incomingMessage = new http.IncomingMessage(new net.Socket());
+        incomingMessage.statusCode = response.statusCode;
+        incomingMessage.headers = response.headers;
+        incomingMessage.push(response.body);
+        incomingMessage.push(null);
+        return new HttpClientResponse(incomingMessage);
     }
     async handleAuthentication(httpClient, requestInfo, objs) {
         const winSso = await this.loadWinSso();
@@ -131,13 +144,7 @@ export class SspiRequestHandler {
             logger.debug(`SSPI probe on keepAlive socket: status=${response.statusCode}`);
             if (response.statusCode !== 401) {
                 // Server didn't challenge — return as-is (unlikely but safe)
-                const incomingMessage = new http.IncomingMessage(new net.Socket());
-                incomingMessage.statusCode = response.statusCode;
-                incomingMessage.headers = response.headers;
-                incomingMessage.push(response.body);
-                incomingMessage.push(null);
-                const responseBody = response.body;
-                return { message: incomingMessage, readBody: () => Promise.resolve(responseBody) };
+                return this.toClientResponse(response);
             }
             // Now send Type1 token on the SAME socket (fresh agent ensures reuse)
             const authRequestHeader = sso.createAuthRequestHeader();
@@ -173,20 +180,7 @@ export class SspiRequestHandler {
             if (response.statusCode === 401) {
                 throw new Error("SSPI authentication failed after multiple rounds. " + "Verify the server accepts Negotiate/NTLM and the machine is domain-joined.");
             }
-            // Convert raw response back to IHttpClientResponse format for typed-rest-client
-            const incomingMessage = new http.IncomingMessage(new net.Socket());
-            incomingMessage.statusCode = response.statusCode;
-            incomingMessage.headers = response.headers;
-            // Push the body data so consumers can read it
-            incomingMessage.push(response.body);
-            incomingMessage.push(null);
-            const responseBody = response.body;
-            return {
-                message: incomingMessage,
-                readBody() {
-                    return Promise.resolve(responseBody);
-                },
-            };
+            return this.toClientResponse(response);
         }
         catch (error) {
             if (error instanceof Error && error.message.startsWith("SSPI")) {
@@ -207,6 +201,121 @@ export class SspiRequestHandler {
             agent.destroy();
         }
     }
+}
+/**
+ * Raw HTTP(S) request used by the fetch interceptor, always on the given keep-alive agent.
+ * The body is returned as raw bytes; callers decide whether it is text.
+ */
+function rawFetchRequest(url, method, headers, body, agent) {
+    return new Promise((resolve, reject) => {
+        const options = {
+            hostname: url.hostname,
+            port: url.port || (url.protocol === "https:" ? 443 : 80),
+            path: url.pathname + url.search,
+            method,
+            headers: { ...headers, Connection: "keep-alive" },
+            agent,
+        };
+        const transport = url.protocol === "https:" ? https : http;
+        const req = transport.request(options, (res) => {
+            const chunks = [];
+            res.on("data", (chunk) => chunks.push(chunk));
+            res.on("end", () => {
+                const responseHeaders = {};
+                for (const [k, v] of Object.entries(res.headers)) {
+                    if (v)
+                        responseHeaders[k] = Array.isArray(v) ? v.join(", ") : v;
+                }
+                resolve({ statusCode: res.statusCode ?? 0, headers: responseHeaders, body: Buffer.concat(chunks) });
+            });
+        });
+        req.setTimeout(30_000, () => req.destroy(new Error("SSPI fetch request timed out after 30s")));
+        req.on("error", reject);
+        if (body)
+            req.write(body);
+        req.end();
+    });
+}
+/**
+ * Creates a fetch wrapper that performs the Negotiate/NTLM handshake for raw fetch calls to the on-prem server.
+ * Uses raw http/https with a per-request keep-alive agent (maxSockets:1) to guarantee
+ * the entire NTLM handshake happens on the same TCP socket. Requests to other origins go to `baseFetch`.
+ */
+export function createSspiFetch(orgUrl, baseFetch) {
+    const orgOrigin = new URL(orgUrl).origin;
+    const isHttps = new URL(orgUrl).protocol === "https:";
+    return async (input, init) => {
+        const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!requestUrl.startsWith(orgOrigin)) {
+            return baseFetch(input, init);
+        }
+        const url = new URL(requestUrl);
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? init.body : undefined;
+        // Build headers from init
+        const headers = {};
+        if (init?.headers) {
+            const h = init.headers instanceof Headers ? init.headers : new Headers(init.headers);
+            h.forEach((v, k) => {
+                if (k.toLowerCase() !== "authorization")
+                    headers[k] = v;
+            });
+        }
+        // Create a dedicated keep-alive agent for this handshake (maxSockets:1 = same TCP socket)
+        const agent = isHttps
+            ? new https.Agent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== "0" })
+            : new http.Agent({ keepAlive: true, maxSockets: 1 });
+        try {
+            // Probe: establish connection
+            let response = await rawFetchRequest(url, method, headers, body, agent);
+            if (response.statusCode !== 401) {
+                return new Response(response.body, { status: response.statusCode, headers: response.headers });
+            }
+            // Check for Negotiate/NTLM challenge
+            const wwwAuth = response.headers["www-authenticate"] ?? "";
+            if (!wwwAuth.toLowerCase().includes("negotiate") && !wwwAuth.toLowerCase().includes("ntlm")) {
+                return new Response(response.body, { status: response.statusCode, headers: response.headers });
+            }
+            // SSPI handshake on the SAME socket
+            const winSso = await import("win-sso");
+            const targetHost = url.hostname;
+            const sso = new winSso.WinSso("Negotiate", targetHost, undefined, undefined);
+            try {
+                // Type1 token
+                headers["Authorization"] = sso.createAuthRequestHeader();
+                response = await rawFetchRequest(url, method, headers, body, agent);
+                // Multi-round-trip (NTLM Type1 → Type2 → Type3)
+                let rounds = 0;
+                while (response.statusCode === 401 && rounds < 5) {
+                    const serverAuth = response.headers["www-authenticate"] ?? "";
+                    const negotiatePart = serverAuth
+                        .split(",")
+                        .map((s) => s.trim())
+                        .find((s) => s.toLowerCase().startsWith("negotiate "));
+                    if (!negotiatePart)
+                        break;
+                    const responseHeader = sso.createAuthResponseHeader(negotiatePart);
+                    if (!responseHeader)
+                        break;
+                    headers["Authorization"] = responseHeader;
+                    response = await rawFetchRequest(url, method, headers, body, agent);
+                    rounds++;
+                }
+                return new Response(response.body, { status: response.statusCode, headers: response.headers });
+            }
+            finally {
+                try {
+                    sso.freeAuthContext();
+                }
+                catch {
+                    /* ignore */
+                }
+            }
+        }
+        finally {
+            agent.destroy();
+        }
+    };
 }
 /**
  * Creates an SSPI request handler for the given server URL.
