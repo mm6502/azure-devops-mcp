@@ -4,6 +4,7 @@
 import http from "http";
 import https from "https";
 import net from "net";
+import { HttpClientResponse } from "typed-rest-client/HttpClient.js";
 import type { IHttpClient, IHttpClientResponse, IRequestHandler, IRequestInfo } from "typed-rest-client/Interfaces.js";
 import { logger } from "./logger.js";
 
@@ -111,6 +112,19 @@ export class SspiRequestHandler implements IRequestHandler {
     });
   }
 
+  /**
+   * Converts a raw response back to the IHttpClientResponse format for typed-rest-client.
+   * The body stays raw bytes in `message`; text decoding (charset, gzip) is left to the lazy readBody().
+   */
+  private toClientResponse(response: { statusCode: number; headers: http.IncomingHttpHeaders; body: Buffer }): IHttpClientResponse {
+    const incomingMessage = new http.IncomingMessage(new net.Socket());
+    incomingMessage.statusCode = response.statusCode;
+    incomingMessage.headers = response.headers;
+    incomingMessage.push(response.body);
+    incomingMessage.push(null);
+    return new HttpClientResponse(incomingMessage);
+  }
+
   async handleAuthentication(httpClient: IHttpClient, requestInfo: IRequestInfo, objs: unknown): Promise<IHttpClientResponse> {
     const winSso = await this.loadWinSso();
 
@@ -150,13 +164,7 @@ export class SspiRequestHandler implements IRequestHandler {
 
       if (response.statusCode !== 401) {
         // Server didn't challenge — return as-is (unlikely but safe)
-        const incomingMessage = new http.IncomingMessage(new net.Socket());
-        incomingMessage.statusCode = response.statusCode;
-        incomingMessage.headers = response.headers;
-        incomingMessage.push(response.body);
-        incomingMessage.push(null);
-        const responseBody = response.body.toString("utf8");
-        return { message: incomingMessage, readBody: () => Promise.resolve(responseBody) } as IHttpClientResponse;
+        return this.toClientResponse(response);
       }
 
       // Now send Type1 token on the SAME socket (fresh agent ensures reuse)
@@ -201,22 +209,7 @@ export class SspiRequestHandler implements IRequestHandler {
         throw new Error("SSPI authentication failed after multiple rounds. " + "Verify the server accepts Negotiate/NTLM and the machine is domain-joined.");
       }
 
-      // Convert raw response back to IHttpClientResponse format for typed-rest-client
-      const incomingMessage = new http.IncomingMessage(new net.Socket());
-      incomingMessage.statusCode = response.statusCode;
-      incomingMessage.headers = response.headers;
-
-      // Push the body data so consumers can read it
-      incomingMessage.push(response.body);
-      incomingMessage.push(null);
-
-      const responseBody = response.body.toString("utf8");
-      return {
-        message: incomingMessage,
-        readBody(): Promise<string> {
-          return Promise.resolve(responseBody);
-        },
-      } as IHttpClientResponse;
+      return this.toClientResponse(response);
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("SSPI")) {
         throw error;
