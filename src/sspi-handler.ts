@@ -79,7 +79,7 @@ export class SspiRequestHandler implements IRequestHandler {
     headers: Record<string, string>,
     body: string | undefined,
     agent: http.Agent | https.Agent
-  ): Promise<{ statusCode: number; headers: http.IncomingHttpHeaders; body: string }> {
+  ): Promise<{ statusCode: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
     return new Promise((resolve, reject) => {
       const options: https.RequestOptions = {
         hostname: url.hostname,
@@ -98,7 +98,7 @@ export class SspiRequestHandler implements IRequestHandler {
           resolve({
             statusCode: res.statusCode ?? 0,
             headers: res.headers,
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: Buffer.concat(chunks),
           });
         });
       });
@@ -155,7 +155,7 @@ export class SspiRequestHandler implements IRequestHandler {
         incomingMessage.headers = response.headers;
         incomingMessage.push(response.body);
         incomingMessage.push(null);
-        const responseBody = response.body;
+        const responseBody = response.body.toString("utf8");
         return { message: incomingMessage, readBody: () => Promise.resolve(responseBody) } as IHttpClientResponse;
       }
 
@@ -210,7 +210,7 @@ export class SspiRequestHandler implements IRequestHandler {
       incomingMessage.push(response.body);
       incomingMessage.push(null);
 
-      const responseBody = response.body;
+      const responseBody = response.body.toString("utf8");
       return {
         message: incomingMessage,
         readBody(): Promise<string> {

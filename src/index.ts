@@ -246,7 +246,7 @@ async function main() {
       headers: Record<string, string>,
       body: string | undefined,
       agent: import("http").Agent
-    ): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> {
+    ): Promise<{ statusCode: number; headers: Record<string, string>; body: Uint8Array<ArrayBuffer> }> {
       return new Promise((resolve, reject) => {
         const options = {
           hostname: url.hostname,
@@ -265,7 +265,7 @@ async function main() {
             for (const [k, v] of Object.entries(res.headers)) {
               if (v) responseHeaders[k] = Array.isArray(v) ? v.join(", ") : v;
             }
-            resolve({ statusCode: res.statusCode ?? 0, headers: responseHeaders, body: Buffer.concat(chunks).toString("utf8") });
+            resolve({ statusCode: res.statusCode ?? 0, headers: responseHeaders, body: new Uint8Array(Buffer.concat(chunks)) });
           });
         });
         req.setTimeout(30_000, () => req.destroy(new Error("SSPI fetch request timed out after 30s")));
